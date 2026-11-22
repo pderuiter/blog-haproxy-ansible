@@ -69,10 +69,16 @@ next run report a change.
 
 `haproxy.cfg` is bootstrap-only. The first run replaces the package's default
 file with the template, reloads HAProxy and writes a marker file. After that
-the template task runs with `force: false` and the Data Plane API owns
-`haproxy.cfg`: later runs leave changes made through the API alone. Delete
+the template is skipped and the Data Plane API owns `haproxy.cfg`: later runs
+leave changes made through the API alone. Delete
 `/etc/haproxy/.haproxy-cfg-bootstrapped` to write the template again (this
 overwrites the API's changes).
+
+| Host | First run of this version | Why |
+|------|---------------------------|-----|
+| New | Writes the template, then the marker | No marker, package default `haproxy.cfg` |
+| Set up by an older version (no marker) | Keeps `haproxy.cfg`, writes the marker | Its `haproxy.cfg` already has `userlist dataplaneapi`, which the package default never has |
+| Any | Sets the API user's line in `userlist dataplaneapi` | The only line Ansible keeps managing: it rotates the password and replaces an old plaintext `insecure-password` with the hash |
 
 ## Tested
 
@@ -80,7 +86,10 @@ overwrites the API's changes).
 run installs HAProxy 3.3.17 and the Data Plane API 3.4.7, the second run
 reports `changed=0`, and so does a run after restarting both services.
 A server added through the API is still in `haproxy.cfg` after the next run
-(`changed=0`, HAProxy not restarted). The API accepts the hashed password and
+(`changed=0`, HAProxy not restarted). A host set up with the previous
+version of this repo (plaintext password, no marker) and then changed through
+the API keeps that change on its first run of this version; the password line
+becomes the hash, and the second run reports `changed=0`. The API accepts the hashed password and
 rejects a wrong one, and is not reachable from other hosts.
 `/v3/info` answers and a v3 transaction that adds a server ends up in
 `haproxy.cfg`. An upgrade from Data Plane API 3.3.12 to 3.4.7 reports the

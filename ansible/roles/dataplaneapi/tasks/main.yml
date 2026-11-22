@@ -16,6 +16,16 @@
     path: "{{ dataplaneapi_bootstrap_marker }}"
   register: dataplaneapi_bootstrapped
 
+# A host set up before the marker existed already runs the API: its
+# haproxy.cfg has the dataplaneapi userlist, which the package default does
+# not. Adopt it instead of overwriting what the API changed.
+- name: Check for a haproxy.cfg the Data Plane API already manages
+  ansible.builtin.command: grep -q '^userlist dataplaneapi$' {{ dataplaneapi_haproxy_config_file }}
+  register: dataplaneapi_managed_cfg
+  changed_when: false
+  failed_when: dataplaneapi_managed_cfg.rc > 1
+  when: not dataplaneapi_bootstrapped.stat.exists
+
 - name: Create the initial HAProxy configuration
   ansible.builtin.template:
     src: haproxy.cfg.j2
@@ -23,10 +33,28 @@
     owner: "{{ dataplaneapi_haproxy_user }}"
     group: "{{ dataplaneapi_haproxy_group }}"
     mode: "0644"
-    force: "{{ not dataplaneapi_bootstrapped.stat.exists }}"
     validate: haproxy -c -f %s
   no_log: true # the userlist holds the API password hash
+  when:
+    - not dataplaneapi_bootstrapped.stat.exists
+    - dataplaneapi_managed_cfg.rc != 0
   notify: Reload haproxy
+
+# The API login stays managed on every run: it rotates the password, and it
+# replaces the plaintext insecure-password line of hosts set up by the old
+# playbook. Only this line is touched; the rest belongs to the API.
+- name: Set the Data Plane API user's password hash
+  ansible.builtin.lineinfile:
+    path: "{{ dataplaneapi_haproxy_config_file }}"
+    regexp: '^\s+user {{ dataplaneapi_user | regex_escape }} (insecure-)?password '
+    # Two spaces: the form the Data Plane API writes the file in
+    line: "  user {{ dataplaneapi_user }} password {{ dataplaneapi_password_hash }}"
+    insertafter: '^userlist dataplaneapi$'
+    validate: haproxy -c -f %s
+  no_log: true
+  notify:
+    - Reload haproxy
+    - Restart dataplaneapi
 
 - name: Mark haproxy.cfg as owned by the Data Plane API
   ansible.builtin.copy:
